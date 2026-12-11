@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, KeyboardEvent, ReactNode } from 'react'
 import { Comparison } from './components/Comparison'
+import { AboutReview } from './components/AboutReview'
 import { RemedyCard } from './components/RemedyCard'
 import { RemedyDetail } from './components/RemedyDetail'
 import { SavedCases } from './components/SavedCases'
@@ -71,6 +72,7 @@ function App() {
   const [remedyQuery, setRemedyQuery] = useState('')
   const [compared, setCompared] = useState<string[]>([])
   const [showComparison, setShowComparison] = useState(false)
+  const [showAbout, setShowAbout] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
   const modalRef = useRef<HTMLElement>(null)
   const returnFocusRef = useRef<HTMLElement | null>(null)
@@ -78,7 +80,7 @@ function App() {
   const suggestions = useMemo(() => searchSymptoms(query, symptoms).filter((item) => !selected.some((entry) => entry.symptomId === item.id)).slice(0, 7), [query, selected])
   const comparisonRemedies = compared.flatMap((id) => remedies.filter((remedy) => remedy.id === id))
   const browsedRemedies = remedies.filter((remedy) => `${remedy.name} ${remedy.commonName} ${remedy.abbreviation}`.toLowerCase().includes(remedyQuery.trim().toLowerCase()))
-  const isModalOpen = Boolean(detail) || showComparison
+  const isModalOpen = Boolean(detail) || showComparison || showAbout
   const activeCase = workspace.cases.find((entry) => entry.id === activeCaseId)
   const hasUnsavedCase = activeCase
     ? caseTitle !== activeCase.title || caseNotes !== activeCase.notes || JSON.stringify(selected) !== JSON.stringify(activeCase.items)
@@ -90,11 +92,11 @@ function App() {
   }, [isModalOpen])
 
   useEffect(() => {
-    if (!detail && !showComparison) return
+    if (!detail && !showComparison && !showAbout) return
     const handleKey = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') {
         if (detail && noteDraft !== (workspace.remedyNotes[detail.remedy.id] ?? '') && !window.confirm('Discard unsaved remedy note changes?')) return
-        setDetail(null); setShowComparison(false)
+        setDetail(null); setShowComparison(false); setShowAbout(false)
       }
       if (event.key !== 'Tab') return
       const controls = modalRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), textarea:not(:disabled), input:not(:disabled)')
@@ -106,7 +108,7 @@ function App() {
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [detail, showComparison, noteDraft, workspace.remedyNotes])
+  }, [detail, showComparison, showAbout, noteDraft, workspace.remedyNotes])
 
   function addSymptom(id: string) {
     if (!id) return
@@ -148,6 +150,7 @@ function App() {
     return results.find((result) => result.remedy.id === remedy.id) ?? { remedy, matched: [], conflicts: [], score: 0, coverage: 0, matchedWeight: 0, totalWeight: selected.reduce((sum, item) => sum + item.weight, 0), modalityBonus: 0, conflictPenalty: 0 }
   }
   function openDetail(result: RemedyMatch) { returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; setCopied(false); setNoteDraft(workspace.remedyNotes[result.remedy.id] ?? ''); setDetail(result) }
+  function openAbout() { returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; setShowAbout(true) }
   function closeDetail() {
     if (detail && noteDraft !== (workspace.remedyNotes[detail.remedy.id] ?? '') && !window.confirm('Discard unsaved remedy note changes?')) return
     setDetail(null)
@@ -189,8 +192,8 @@ function App() {
       <aside className="sidebar">
         <a className="brand" href="#" aria-label="RemedyNotes home"><span className="brand-mark"><Icon name="leaf" size={23}/></span><span>remedy<span className="brand-light">notes</span><small>PRACTITIONER WORKSPACE</small></span></a>
         <div className="side-label">WORKSPACE</div>
-        <nav aria-label="Main navigation"><a className="nav-item active" href="#workspace"><Icon name="grid"/> Case workspace <span className="nav-dot"/></a><a className="nav-item" href="#results" onClick={() => setBrowse(true)}><Icon name="book"/> Remedy lookup</a><a className="nav-item" href="#saved"><Icon name="bookmark"/> Saved cases</a></nav>
-        <div className="sidebar-bottom"><div className="sidebar-note-icon"><Icon name="sparkle" size={19}/></div><strong>A little more clarity.</strong><p>A thoughtful space for your case-taking practice.</p><span>MADE FOR PRACTITIONERS</span></div>
+        <nav aria-label="Main navigation"><a className="nav-item active" href="#workspace"><Icon name="grid"/> Case workspace <span className="nav-dot"/></a><a className="nav-item" href="#results" onClick={() => setBrowse(true)}><Icon name="book"/> Remedy lookup</a><a className="nav-item" href="#saved"><Icon name="bookmark"/> Saved cases</a><a className="nav-item" href="#about-review" onClick={(event) => { event.preventDefault(); openAbout() }}><Icon name="info"/> About &amp; Review</a></nav>
+        <div className="sidebar-bottom"><div className="sidebar-note-icon"><Icon name="sparkle" size={19}/></div><span className="review-badge">CLINICALLY REVIEWED</span><strong>A little more clarity.</strong><p>Features reviewed by Dr. Sayeed Ahmad, DHMS, MA (1st Class First)</p><a className="credentials-link" href="#about-review" onClick={(event) => { event.preventDefault(); openAbout() }}>View credentials <Icon name="arrow" size={13}/></a></div>
         <div className="side-footer"><span className="avatar">RN</span><div><strong>RemedyNotes</strong><small>Local workspace</small></div><span className="online-dot"/></div>
       </aside>
 
@@ -238,6 +241,7 @@ function App() {
       {compared.length >= 2 && !detail && !showComparison && <div className="comparison-bar"><div><strong>{compared.length} remedies selected</strong><span>{comparisonRemedies.map((item) => item.name).join(' · ')}</span></div><button className="button button-outline" onClick={() => setCompared([])}>Clear</button><button className="button button-primary" onClick={() => { returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; setShowComparison(true) }}>Compare remedies</button></div>}
       {detail && <RemedyDetail result={detail} symptoms={symptoms} note={noteDraft} onNoteChange={setNoteDraft} storageReady={storageInitial.ready} onClose={closeDetail} onCopy={() => void copySummary(detail)} copied={copied} notice={notice} modalRef={modalRef} onSaveNote={() => { if (persistWorkspace({ ...workspace, remedyNotes: { ...workspace.remedyNotes, [detail.remedy.id]: noteDraft } })) setNotice('Remedy note saved locally.') }}/>}
       {showComparison && <Comparison remedies={comparisonRemedies} symptoms={symptoms} selected={selected} modalRef={modalRef} onClose={() => setShowComparison(false)}/>}
+      {showAbout && <AboutReview modalRef={modalRef} onClose={() => setShowAbout(false)}/>}
     </div>
   )
 }
