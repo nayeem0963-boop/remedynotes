@@ -6,6 +6,7 @@ import { RemedyCard } from './components/RemedyCard'
 import { RemedyDetail } from './components/RemedyDetail'
 import { SavedCases } from './components/SavedCases'
 import { localRepertory } from './data/repository'
+import { essentialSymptomIds, popularSymptomGroups, popularSymptomLabels } from './data/popularSymptoms'
 import { rankRemedies, searchSymptoms } from './services/matching'
 import { formatCaseSummary } from './services/caseSummary'
 import { mergeWorkspace, parseWorkspace, readWorkspace, workspaceKey } from './services/workspaceStorage'
@@ -44,15 +45,26 @@ const exampleCase: CaseSymptom[] = [
   { symptomId: 'worse-motion', weight: 2 },
   { symptomId: 'thirst', weight: 1 },
 ]
-const quickIds = ['head', 'throbbing', 'restless', 'thirst', 'worse-night', 'better-cold', 'better-heat']
-const categories: { key: SymptomCategory; title: string; placeholder: string }[] = [
+type RefinementCategory = Exclude<SymptomCategory, 'general'>
+const categories: { key: RefinementCategory; title: string; placeholder: string }[] = [
   { key: 'location', title: 'Location / body part', placeholder: 'Select a location' },
   { key: 'modality', title: 'Modalities', placeholder: 'Select a modality' },
   { key: 'sensation', title: 'Sensation / character', placeholder: 'Select a sensation' },
   { key: 'mental', title: 'Mental / emotional', placeholder: 'Select a state' },
 ]
+const mappedSymptomIds = new Set(remedies.flatMap((remedy) => remedy.symptomIds))
+function refinementsFromCase(items: CaseSymptom[]): Partial<Record<RefinementCategory, string>> {
+  const values: Partial<Record<RefinementCategory, string>> = {}
+  for (const item of items) {
+    const category = symptoms.find((symptom) => symptom.id === item.symptomId)?.category
+    if (category && category !== 'general') values[category] = item.symptomId
+  }
+  return values
+}
 function App() {
   const [selected, setSelected] = useState<CaseSymptom[]>(exampleCase)
+  const [refinements, setRefinements] = useState(() => refinementsFromCase(exampleCase))
+  const [showAllPopular, setShowAllPopular] = useState(false)
   const [query, setQuery] = useState('')
   const [activeSuggestion, setActiveSuggestion] = useState(0)
   const [showSuggestions, setShowSuggestions] = useState(false)
@@ -113,10 +125,23 @@ function App() {
   function addSymptom(id: string) {
     if (!id) return
     setSelected((current) => current.some((item) => item.symptomId === id) ? current : [...current, { symptomId: id, weight: 1 }])
+    const category = symptoms.find((item) => item.id === id)?.category
+    if (category && category !== 'general') setRefinements((current) => ({ ...current, [category]: id }))
     setQuery('')
     setShowSuggestions(false)
     setActiveSuggestion(0)
   }
+
+  function removeSymptom(id: string) {
+    setSelected((current) => current.filter((item) => item.symptomId !== id))
+    setRefinements((current) => {
+      const next = { ...current }
+      for (const category of categories) if (next[category.key] === id) delete next[category.key]
+      return next
+    })
+  }
+
+  function clearSymptoms() { setSelected([]); setRefinements({}) }
 
   function handleSearchKey(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === 'ArrowDown' && suggestions.length) { event.preventDefault(); setShowSuggestions(true); setActiveSuggestion((index) => (index + 1) % suggestions.length) }
@@ -157,7 +182,7 @@ function App() {
   }
   function toggleCompare(id: string) { setCompared((current) => current.includes(id) ? current.filter((item) => item !== id) : current.length < 3 ? [...current, id] : current) }
   function applyCase(entry: SavedCase) {
-    setSelected(entry.items.map((item) => ({ ...item }))); setCaseTitle(entry.title); setCaseNotes(entry.notes); setActiveCaseId(entry.id); setQuery(''); setBrowse(false)
+    setSelected(entry.items.map((item) => ({ ...item }))); setRefinements(refinementsFromCase(entry.items)); setCaseTitle(entry.title); setCaseNotes(entry.notes); setActiveCaseId(entry.id); setQuery(''); setBrowse(false)
     window.location.hash = 'workspace'
     setNotice('Saved case loaded.')
   }
@@ -190,19 +215,18 @@ function App() {
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <a className="brand" href="#" aria-label="RemedyNotes home"><span className="brand-mark"><Icon name="leaf" size={23}/></span><span>remedy<span className="brand-light">notes</span><small>PRACTITIONER WORKSPACE</small></span></a>
+        <a className="brand" href="#" aria-label="Remedy Notes home"><span className="brand-mark"><Icon name="leaf" size={23}/></span><span>Remedy <span className="brand-light">Notes</span><small>PRACTITIONER WORKSPACE</small></span></a>
         <div className="side-label">WORKSPACE</div>
         <nav aria-label="Main navigation"><a className="nav-item active" href="#workspace"><Icon name="grid"/> Case workspace <span className="nav-dot"/></a><a className="nav-item" href="#results" onClick={() => setBrowse(true)}><Icon name="book"/> Remedy lookup</a><a className="nav-item" href="#saved"><Icon name="bookmark"/> Saved cases</a><a className="nav-item" href="#about-review" onClick={(event) => { event.preventDefault(); openAbout() }}><Icon name="info"/> About &amp; Review</a></nav>
-        <div className="sidebar-bottom"><div className="sidebar-note-icon"><Icon name="sparkle" size={19}/></div><span className="review-badge">CLINICALLY REVIEWED</span><strong>A little more clarity.</strong><p>Features reviewed by Dr. Sayeed Ahmad, DHMS, MA (1st Class First)</p><a className="credentials-link" href="#about-review" onClick={(event) => { event.preventDefault(); openAbout() }}>View credentials <Icon name="arrow" size={13}/></a></div>
-        <div className="side-footer"><span className="avatar">RN</span><div><strong>RemedyNotes</strong><small>Local workspace</small></div><span className="online-dot"/></div>
+        <div className="sidebar-bottom"><div className="sidebar-note-icon"><Icon name="sparkle" size={19}/></div><span className="review-badge">CLINICALLY REVIEWED</span><strong>A little more clarity.</strong><p>Features reviewed by Dr. Sayeed Ahmad, DHMS, MCom (1st Class First)</p><a className="credentials-link" href="#about-review" onClick={(event) => { event.preventDefault(); openAbout() }}>View credentials <Icon name="arrow" size={13}/></a></div>
+        <div className="side-footer"><span className="avatar">RN</span><div><strong>Remedy Notes</strong><small>Local workspace</small></div><span className="online-dot"/></div>
       </aside>
 
       <main className="main" id="workspace">
         <header className="topbar"><div className="breadcrumb">Workspace <Icon name="chevron" size={13}/> <strong>Case workspace</strong></div><div className="topbar-right"><span className="status-dot"/> Local workspace · unencrypted <span className="top-avatar">RN</span></div></header>
         <div className="content">
-          <div className="page-heading"><div><div className="eyebrow"><Icon name="sparkle" size={14}/> YOUR REPERTORY WORKSPACE</div><h1>Find the whole picture<span>.</span></h1><p>Bring the details together. Discover remedies that resonate.</p><p className="example-note">An illustrative example case is preloaded; replace it with your own details.</p></div><button className="button button-outline clear-button" onClick={() => { if (!confirmDiscard()) return; setSelected([]); setQuery(''); setCaseTitle(''); setCaseNotes(''); setActiveCaseId(null) }}><Icon name="trash" size={16}/> Clear case</button></div>
+          <div className="page-heading"><div><div className="eyebrow"><Icon name="sparkle" size={14}/> YOUR REPERTORY WORKSPACE</div><h1>Find the whole picture<span>.</span></h1><p>Bring the details together. Discover remedies that resonate.</p><p className="example-note">An illustrative example case is preloaded; replace it with your own details.</p></div><button className="button button-outline clear-button" onClick={() => { if (!confirmDiscard()) return; clearSymptoms(); setQuery(''); setCaseTitle(''); setCaseNotes(''); setActiveCaseId(null) }}><Icon name="trash" size={16}/> Clear case</button></div>
 
-          <div className="disclaimer"><span className="disclaimer-icon"><Icon name="info" size={17}/></span><p><strong>A note on clinical judgment.</strong> This illustrative dataset is for practitioner reference and study only. Homeopathy is not proven effective for any health condition. Do not use it to replace evidence-based care, diagnosis, or treatment.</p></div>
           {notice && <div className="notice" role="status">{notice}<button aria-label="Dismiss message" onClick={() => setNotice('')}><Icon name="close" size={15}/></button></div>}
 
           <div className="workspace-grid">
@@ -213,14 +237,21 @@ function App() {
               <div className="search-wrap"><Icon name="search" size={19}/><input ref={searchRef} id="symptom-search" placeholder="Search a symptom, sensation..." autoComplete="off" value={query} onChange={(event) => { setQuery(event.target.value); setActiveSuggestion(0); setShowSuggestions(true) }} onFocus={() => setShowSuggestions(true)} onKeyDown={handleSearchKey} role="combobox" aria-expanded={showSuggestions && suggestions.length > 0} aria-controls="suggestions" aria-autocomplete="list" aria-activedescendant={showSuggestions && suggestions[activeSuggestion] ? `suggestion-${suggestions[activeSuggestion].id}` : undefined}/><span className="search-shortcut">↵</span>
                 {showSuggestions && query.trim() && <div className="suggestions" id="suggestions" role="listbox">{suggestions.length ? suggestions.map((item, index) => <button id={`suggestion-${item.id}`} role="option" aria-selected={index === activeSuggestion} key={item.id} onMouseDown={(event) => event.preventDefault()} onClick={() => { addSymptom(item.id); searchRef.current?.focus() }}><span>{item.label}</span><small>{item.category}</small></button>) : <div className="no-suggestion">No available symptoms found.</div>}</div>}
               </div>
-              <div className="quick-label">Popular symptoms <span>Click to add</span></div>
-              <div className="quick-tags">{quickIds.map((id) => { const symptom = symptoms.find((item) => item.id === id)!; const isSelected = selected.some((item) => item.symptomId === id); return <button key={id} disabled={isSelected} onClick={() => addSymptom(id)}><Icon name={isSelected ? 'check' : 'plus'} size={13}/>{symptom.label}</button> })}</div>
+              <div className="quick-label">Popular symptoms <span>Click to add or remove</span></div>
+              <div id="popular-symptoms">
+                {(showAllPopular ? popularSymptomGroups : [{ title: 'Essentials', ids: essentialSymptomIds }]).map((group) => <div className="quick-group" key={group.title}>
+                  {showAllPopular && <h4>{group.title}</h4>}
+                  <div className="quick-tags">{group.ids.map((id) => { const symptom = symptoms.find((item) => item.id === id)!; const label = popularSymptomLabels[id] ?? symptom.label; const isSelected = selected.some((item) => item.symptomId === id); const isMapped = mappedSymptomIds.has(id); return <button key={id} type="button" aria-pressed={isSelected} aria-label={`${label}${isMapped ? '' : ' (no sample remedy associations)'}`} onClick={() => isSelected ? removeSymptom(id) : addSymptom(id)}><Icon name={isSelected ? 'check' : 'plus'} size={13}/>{label}{!isMapped && <span aria-hidden="true">*</span>}</button> })}</div>
+                </div>)}
+              </div>
+              <button className="popular-toggle" type="button" aria-expanded={showAllPopular} aria-controls="popular-symptoms" onClick={() => setShowAllPopular((current) => !current)}>{showAllPopular ? 'Show fewer symptoms' : 'Show all symptoms'}</button>
+              <p className="unmapped-hint">* No sample remedy associations. These details still count toward case coverage.</p>
               <div className="section-divider roomy"/>
-              <div className="subsection-title"><div><h3>Refine your case</h3><p>Every detail adds context.</p></div><Icon name="sliders" size={17}/></div>
-              <div className="filter-grid">{categories.map((category) => <label key={category.key}><span>{category.title}</span><select value="" onChange={(event) => addSymptom(event.target.value)}><option value="" disabled>{category.placeholder}</option>{symptoms.filter((item) => item.category === category.key).map((item) => <option key={item.id} value={item.id} disabled={selected.some((entry) => entry.symptomId === item.id)}>{item.label}</option>)}</select></label>)}</div>
+              <div className="subsection-title"><div><h3>Refine your case</h3><p>Choose multiple details; clearing a field removes its displayed choice.</p></div><Icon name="sliders" size={17}/></div>
+              <div className="filter-grid">{categories.map((category) => <label key={category.key}><span>{category.title}</span><select value={refinements[category.key] ?? ''} onChange={(event) => { const id = event.target.value; if (id) addSymptom(id); else if (refinements[category.key]) removeSymptom(refinements[category.key]!) }}><option value="">{category.placeholder}</option>{symptoms.filter((item) => item.category === category.key).map((item) => <option key={item.id} value={item.id}>{item.label}{mappedSymptomIds.has(item.id) ? '' : ' (no sample associations)'}</option>)}</select></label>)}</div>
               <div className="section-divider roomy"/>
-              <div className="selected-heading"><div><h3>Selected symptoms <span className="count-badge">{selected.length}</span></h3><p>Set a weight for each symptom.</p></div><button className="text-button" onClick={() => setSelected([])} disabled={!selected.length}>Clear all</button></div>
-              <div className="selected-list">{selected.length ? selected.map((item) => { const symptom = symptoms.find((entry) => entry.id === item.symptomId); if (!symptom) return null; return <div className="selected-row" key={item.symptomId}><div className="selected-name"><span className="selected-dot"/><span>{symptom.label}<small>{symptom.category === 'modality' ? 'MODALITY' : symptom.category.toUpperCase()}</small></span></div><label className="weight-select"><span className="sr-only">Weight for {symptom.label}</span><select value={item.weight} onChange={(event) => setSelected((current) => current.map((entry) => entry.symptomId === item.symptomId ? { ...entry, weight: Number(event.target.value) as Weight } : entry))}><option value={1}>1 · Mild</option><option value={2}>2 · Clear</option><option value={3}>3 · Keynote</option></select></label><button className="remove-button" aria-label={`Remove ${symptom.label}`} onClick={() => setSelected((current) => current.filter((entry) => entry.symptomId !== item.symptomId))}><Icon name="close" size={15}/></button></div> }) : <div className="empty-selection">Your case is clear. Add a symptom to begin.</div>}</div>
+              <div className="selected-heading"><div><h3>Selected symptoms <span className="count-badge">{selected.length}</span></h3><p>Set a weight for each symptom.</p></div><button className="text-button" onClick={clearSymptoms} disabled={!selected.length}>Clear all</button></div>
+              <div className="selected-list">{selected.length ? selected.map((item) => { const symptom = symptoms.find((entry) => entry.id === item.symptomId); if (!symptom) return null; return <div className="selected-row" key={item.symptomId}><div className="selected-name"><span className="selected-dot"/><span>{symptom.label}<small>{symptom.category === 'modality' ? 'MODALITY' : symptom.category.toUpperCase()}{mappedSymptomIds.has(item.symptomId) ? '' : ' · NO SAMPLE ASSOCIATIONS'}</small></span></div><label className="weight-select"><span className="sr-only">Weight for {symptom.label}</span><select value={item.weight} onChange={(event) => setSelected((current) => current.map((entry) => entry.symptomId === item.symptomId ? { ...entry, weight: Number(event.target.value) as Weight } : entry))}><option value={1}>1 · Mild</option><option value={2}>2 · Clear</option><option value={3}>3 · Keynote</option></select></label><button className="remove-button" aria-label={`Remove ${symptom.label}`} onClick={() => removeSymptom(item.symptomId)}><Icon name="close" size={15}/></button></div> }) : <div className="empty-selection">Your case is clear. Add a symptom to begin.</div>}</div>
               <div className="weight-hint"><Icon name="info" size={15}/> <span>Weight: <strong>1</strong> mild / common &nbsp;·&nbsp; <strong>2</strong> clear &nbsp;·&nbsp; <strong>3</strong> keynote</span></div>
               <div className="case-fields"><label>Case title / anonymous reference ID<input value={caseTitle} onChange={(event) => setCaseTitle(event.target.value)} placeholder="e.g. Case 014" maxLength={120}/></label><label>Chief complaint / clinical notes<textarea value={caseNotes} onChange={(event) => setCaseNotes(event.target.value)} rows={3} placeholder="Optional notes (do not enter identifying information)"/></label><p>Stored unencrypted in this browser; use anonymous references only.</p></div>
               <div className="case-form-actions"><button className="save-case" onClick={saveCase} disabled={!storageInitial.ready}><Icon name="bookmark" size={16}/> {activeCaseId ? 'Update saved case' : 'Save case'}</button><button className="save-case" onClick={() => void copySummary()} disabled={!selected.length}><Icon name="copy" size={16}/> Copy summary</button></div>

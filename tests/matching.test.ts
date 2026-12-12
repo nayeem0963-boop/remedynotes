@@ -5,6 +5,7 @@ import { formatCaseSummary } from '../src/services/caseSummary.ts'
 import { buildComparison } from '../src/services/comparison.ts'
 import { mergeWorkspace, parseWorkspace, readWorkspace } from '../src/services/workspaceStorage.ts'
 import { remedies, symptoms } from '../src/data/repertory.ts'
+import { essentialSymptomIds, popularSymptomGroups } from '../src/data/popularSymptoms.ts'
 import type { CaseQuery, Remedy, Symptom } from '../src/types.ts'
 
 const remedy = (name: string, symptomIds: string[]): Remedy => ({
@@ -115,4 +116,22 @@ test('starter repertory has unique ids and resolvable remedy mappings', () => {
     assert.equal(new Set(item.symptomIds).size, item.symptomIds.length, item.name)
     for (const id of item.symptomIds) assert.ok(known.has(id), `${item.name}: ${id}`)
   }
+})
+
+test('popular symptom groups resolve to unique selectable case terms', () => {
+  const known = new Set(symptoms.map((item) => item.id))
+  const groupedIds = popularSymptomGroups.flatMap((group) => group.ids)
+  assert.equal(new Set(groupedIds).size, groupedIds.length)
+  for (const id of [...essentialSymptomIds, ...groupedIds]) assert.ok(known.has(id), id)
+  for (const id of essentialSymptomIds) assert.ok(groupedIds.includes(id), id)
+})
+
+test('new unmapped terms survive case storage and contribute to coverage without invented matches', () => {
+  const items = [{ symptomId: 'head', weight: 1 }, { symptomId: 'thirstless', weight: 2 }] as const
+  const stored = parseWorkspace({ version: 2, cases: [{ id: 'case', title: 'Case', notes: '', savedAt: '2026-01-01T00:00:00Z', items }], remedyNotes: {} }, symptoms)
+  assert.deepEqual(stored.cases[0].items, items)
+  assert.ok(remedies.every((item) => !item.symptomIds.includes('thirstless')))
+  const results = rankRemedies({ symptoms: stored.cases[0].items }, [remedy('A', ['head'])], symptoms)
+  assert.equal(results[0].coverage, 33)
+  assert.deepEqual(results[0].matched.map((item) => item.symptomId), ['head'])
 })

@@ -20,7 +20,7 @@ export function AboutReview({ modalRef, onClose }: Props) {
           <div>
             <div className="section-kicker">CLINICAL REVIEWER</div>
             <h3 id="reviewer-name">Dr. Sayeed Ahmad</h3>
-            <p className="reviewer-credentials">DHMS, MA (1st Class First)</p>
+            <p className="reviewer-credentials">DHMS, MCom (1st Class First)</p>
           </div>
           <div className="reviewer-focus">
             <h4>Review focus</h4>
