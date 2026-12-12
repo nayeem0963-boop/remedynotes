@@ -35,6 +35,20 @@ export interface WorkspaceData {
   version: 2
   cases: SavedCase[]
   remedyNotes: Record<string, string>
+  settings?: WorkspaceSettings
+}
+
+export interface WorkspaceSettings {
+  practitionerName: string
+  practitionerCredentials: string
+  workspaceLabel: string
+  showReviewBadge: boolean
+  defaultWeight: Weight
+  preloadExample: boolean
+  compactMode: boolean
+  showPercentages: boolean
+  showCoverageBars: boolean
+  showModalityBonus: boolean
 }
 
 export interface Remedy {

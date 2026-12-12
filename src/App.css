@@ -34,3 +34,4 @@ nav{display:grid;gap:5px}.nav-item{height:43px;display:flex;align-items:center;g
 @media(max-width:850px){.comparison-bar{left:50%;width:calc(100% - 32px)}}
 @media(max-width:680px){.saved-workspace{padding:19px}.saved-workspace-heading,.saved-case{flex-direction:column;align-items:stretch}.case-actions{justify-content:flex-start}.comparison-bar{flex-wrap:wrap}.comparison-bar>div{flex-basis:100%}.comparison-table{min-width:650px}.comparison-table th:first-child{width:130px}.case-form-actions{flex-direction:column;gap:0}.case-form-actions .save-case+.save-case{margin-top:8px}}
 @media(max-width:680px){.sidebar .nav-item{gap:0;padding:0 5px}}
+.remedy-reference{padding:8px 14px}.remedy-reference>strong{font-size:11px;letter-spacing:1px;text-transform:uppercase;margin:0}

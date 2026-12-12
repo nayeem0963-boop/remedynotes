@@ -3,9 +3,11 @@ import { test } from 'node:test'
 import { rankRemedies, searchSymptoms } from '../src/services/matching.ts'
 import { formatCaseSummary } from '../src/services/caseSummary.ts'
 import { buildComparison } from '../src/services/comparison.ts'
-import { mergeWorkspace, parseWorkspace, readWorkspace } from '../src/services/workspaceStorage.ts'
+import { defaultSettings, mergeWorkspace, parseWorkspace, readWorkspace, removeLegacyCases, workspaceKey, workspaceStorageBytes } from '../src/services/workspaceStorage.ts'
+import { buildAnalytics } from '../src/services/analytics.ts'
 import { remedies, symptoms } from '../src/data/repertory.ts'
 import { essentialSymptomIds, popularSymptomGroups } from '../src/data/popularSymptoms.ts'
+import { customSymptomFromId, customSymptomId } from '../src/data/customSymptoms.ts'
 import type { CaseQuery, Remedy, Symptom } from '../src/types.ts'
 
 const remedy = (name: string, symptomIds: string[]): Remedy => ({
@@ -94,6 +96,47 @@ test('legacy saved combinations migrate without overwriting and backup merges pr
   assert.equal(merged.skippedCases, 1)
   assert.equal(merged.skippedNotes, 1)
   assert.throws(() => parseWorkspace({ version: 2, cases: [{ ...migrated.cases[0], items: [{ symptomId: 'missing', weight: 1 }] }], remedyNotes: {} }, symptoms))
+  values.set(workspaceKey, JSON.stringify(merged.data))
+  const bytesBefore = workspaceStorageBytes(storage)
+  removeLegacyCases(storage)
+  assert.equal(values.has('remedynotes-saved-cases-v1'), false)
+  assert.equal(values.has(workspaceKey), true)
+  assert.ok(workspaceStorageBytes(storage) < bytesBefore)
+})
+
+test('custom symptoms survive backups and count toward coverage without invented associations', () => {
+  const id = customSymptomId('  Custom detail  ')
+  const custom = customSymptomFromId(id)
+  assert.deepEqual(custom, { id: 'custom:Custom detail', label: 'Custom detail', category: 'general' })
+  const data = parseWorkspace({ version: 2, cases: [{ id: 'case', title: 'Anonymous', notes: '', savedAt: '2026-01-01T00:00:00Z', items: [{ symptomId: 'head', weight: 1 }, { symptomId: id, weight: 3 }] }], remedyNotes: {} }, symptoms)
+  const [result] = rankRemedies({ symptoms: data.cases[0].items }, [remedy('A', ['head'])], [...symptoms, custom!])
+  assert.equal(result.coverage, 25)
+  assert.throws(() => parseWorkspace({ version: 2, cases: [{ ...data.cases[0], items: [{ symptomId: 'custom: ', weight: 1 }] }], remedyNotes: {} }, symptoms))
+})
+
+test('settings round-trip with backups, restore on import, and reject malformed settings', () => {
+  const settings = { ...defaultSettings, defaultWeight: 3 as const, preloadExample: false, practitionerName: 'Practitioner' }
+  const old = parseWorkspace({ version: 2, cases: [], remedyNotes: {} }, symptoms)
+  const backup = parseWorkspace({ ...old, settings }, symptoms)
+  assert.deepEqual(backup.settings, settings)
+  assert.deepEqual(mergeWorkspace({ ...old, settings: defaultSettings }, backup).data.settings, settings)
+  assert.deepEqual(mergeWorkspace({ ...old, settings }, old).data.settings, settings)
+  assert.throws(() => parseWorkspace({ ...old, settings: { ...settings, defaultWeight: 7 } }, symptoms))
+  assert.throws(() => parseWorkspace({ ...old, settings: { ...settings, showCoverageBars: 'yes' } }, symptoms))
+})
+
+test('analytics count top positive matches, weights and richness without inventing matches', () => {
+  const cases: CaseQuery[] = [
+    { symptoms: [{ symptomId: 'head', weight: 2 }, { symptomId: 'worse-motion', weight: 3 }] },
+    { symptoms: [{ symptomId: 'head', weight: 1 }] },
+    { symptoms: [{ symptomId: 'thirst', weight: 1 }] },
+  ]
+  const stats = buildAnalytics(cases.map(({ symptoms: items }) => ({ items })), [remedy('A', ['head', 'worse-motion']), remedy('B', ['better-motion'])], entries)
+  assert.equal(stats.caseCount, 3)
+  assert.equal(stats.averageRichness, 4 / 3)
+  assert.deepEqual(stats.remedies.map((item) => [item.remedy.name, item.count]), [['A', 2]])
+  assert.deepEqual(stats.symptoms.find((item) => item.symptom.id === 'head')?.weights, [1, 1, 0])
+  assert.equal(buildAnalytics([], [], entries).averageRichness, 0)
 })
 
 test('formats categories, weights, ranked candidates and modality conflicts for notes', () => {
