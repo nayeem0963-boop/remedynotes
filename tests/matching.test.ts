@@ -5,6 +5,8 @@ import { formatCaseSummary } from '../src/services/caseSummary.ts'
 import { buildComparison } from '../src/services/comparison.ts'
 import { defaultSettings, mergeWorkspace, parseWorkspace, readWorkspace, removeLegacyCases, workspaceKey, workspaceStorageBytes } from '../src/services/workspaceStorage.ts'
 import { buildAnalytics } from '../src/services/analytics.ts'
+import { buildCaseDocuments, createPrintableCaseHtml, makeWordDocument, readWordSnapshot } from '../src/services/caseDocuments.ts'
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { remedies, symptoms } from '../src/data/repertory.ts'
 import { essentialSymptomIds, popularSymptomGroups } from '../src/data/popularSymptoms.ts'
 import { customSymptomFromId, customSymptomId } from '../src/data/customSymptoms.ts'
@@ -137,6 +139,48 @@ test('analytics count top positive matches, weights and richness without inventi
   assert.deepEqual(stats.remedies.map((item) => [item.remedy.name, item.count]), [['A', 2]])
   assert.deepEqual(stats.symptoms.find((item) => item.symptom.id === 'head')?.weights, [1, 1, 0])
   assert.equal(buildAnalytics([], [], entries).averageRichness, 0)
+})
+
+test('Word exports restore cases, custom symptoms and only displayed remedy notes', async () => {
+  const customId = customSymptomId('  Custom café  ')
+  const custom = customSymptomFromId(customId)!
+  const data = [{ id: 'case-1', title: 'Anonymous <case>', notes: 'Notes & details\nSecond line', savedAt: '2026-01-01T00:00:00Z', items: [{ symptomId: 'head', weight: 2 as const }, { symptomId: customId, weight: 3 as const }] }]
+  const profiles = [remedy('A', ['head']), remedy('B', ['thirst'])]
+  const report = buildCaseDocuments(data, [...entries, custom], profiles, { A: 'Private study note', B: 'Unrelated note' })
+  const bytes = new Uint8Array(await (await makeWordDocument(report)).arrayBuffer())
+  const restored = readWordSnapshot(bytes, entries)
+  assert.deepEqual(restored.cases, data)
+  assert.deepEqual(restored.remedyNotes, { A: 'Private study note' })
+  const xml = strFromU8(unzipSync(bytes)['word/document.xml'])
+  assert.match(xml, /REFERENCE DATA · NOT PRESCRIBING GUIDANCE/)
+  assert.match(xml, /Private study note/)
+  assert.match(xml, /w:vanish/)
+  assert.doesNotMatch(xml, /Unrelated note/)
+  const html = createPrintableCaseHtml(report)
+  assert.match(html, /Anonymous &lt;case&gt;/)
+  assert.match(html, /Custom café/)
+  assert.match(html, /Notes &amp; details/)
+  assert.match(html, /break-before:page/)
+})
+
+test('Word import rejects files without intact or valid restore snapshots', async () => {
+  const unrelated = zipSync({ 'word/document.xml': strToU8('<document>Unrelated</document>') })
+  assert.throws(() => readWordSnapshot(unrelated, entries), /No intact/)
+  const malformed = zipSync({ 'word/document.xml': strToU8('<document>REMEDYNOTES_RESTORE_V1:%%%:END_REMEDYNOTES_RESTORE</document>') })
+  assert.throws(() => readWordSnapshot(malformed, entries), /invalid/)
+  const invalidCase = btoa(JSON.stringify({ version: 2, cases: [{ id: 'bad', title: 'Bad', notes: '', savedAt: '2026-01-01T00:00:00Z', items: [{ symptomId: 'missing', weight: 1 }] }], remedyNotes: {} }))
+  const invalidData = zipSync({ 'word/document.xml': strToU8(`<document>REMEDYNOTES_RESTORE_V1:${invalidCase}:END_REMEDYNOTES_RESTORE</document>`) })
+  assert.throws(() => readWordSnapshot(invalidData, entries), /invalid or unknown symptoms/)
+  assert.throws(() => readWordSnapshot(new Uint8Array([0, 1, 2]), entries))
+})
+
+test('multi-case Word and print exports retain each case with page breaks', async () => {
+  const cases = ['one', 'two'].map((id) => ({ id, title: id, notes: '', savedAt: '2026-01-01T00:00:00Z', items: [{ symptomId: 'head', weight: 1 as const }] }))
+  const documents = buildCaseDocuments(cases, entries, [remedy('A', ['head'])], {})
+  const word = new Uint8Array(await (await makeWordDocument(documents)).arrayBuffer())
+  assert.deepEqual(readWordSnapshot(word, entries).cases, cases)
+  assert.match(strFromU8(unzipSync(word)['word/document.xml']), /w:pageBreakBefore/)
+  assert.equal((createPrintableCaseHtml(documents).match(/<section class="case">/g) ?? []).length, 2)
 })
 
 test('formats categories, weights, ranked candidates and modality conflicts for notes', () => {

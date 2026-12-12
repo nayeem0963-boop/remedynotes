@@ -1,5 +1,6 @@
 export type SymptomCategory = 'location' | 'modality' | 'sensation' | 'mental' | 'general'
 export type Weight = 1 | 2 | 3
+export type DocumentFormat = 'pdf' | 'docx'
 
 export interface Modality {
   direction: 'worse' | 'better'

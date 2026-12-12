@@ -9,7 +9,7 @@ import { localRepertory } from './data/repository'
 import { rankRemedies, searchSymptoms } from './services/matching'
 import { formatCaseSummary } from './services/caseSummary'
 import { defaultSettings, mergeWorkspace, parseWorkspace, readWorkspace, removeLegacyCases, workspaceKey, workspaceStorageBytes } from './services/workspaceStorage'
-import type { CaseSymptom, Remedy, RemedyMatch, SavedCase, SymptomCategory, WorkspaceData, WorkspaceSettings } from './types'
+import type { CaseSymptom, DocumentFormat, Remedy, RemedyMatch, SavedCase, SymptomCategory, WorkspaceData, WorkspaceSettings } from './types'
 import './App.css'
 
 const baseSymptoms = localRepertory.getSymptoms()
@@ -56,6 +56,7 @@ function App() {
   const [caseTitle, setCaseTitle] = useState('')
   const [caseNotes, setCaseNotes] = useState('')
   const [activeCaseId, setActiveCaseId] = useState<string | null>(null)
+  const [draftId, setDraftId] = useState(() => crypto.randomUUID())
   const [noteDraft, setNoteDraft] = useState('')
   const [compared, setCompared] = useState<string[]>([])
   const [showComparison, setShowComparison] = useState(false)
@@ -175,14 +176,34 @@ function App() {
     if (!window.confirm(`Delete saved case "${entry.title}"?`)) return
     if (persistWorkspace({ ...workspace, cases: workspace.cases.filter((item) => item.id !== entry.id) })) { if (activeCaseId === entry.id) setActiveCaseId(null); setNotice('Saved case deleted.') }
   }
-  function downloadBackup(data: WorkspaceData, filename: string) {
-    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }))
+  function downloadBlob(blob: Blob, filename: string) {
+    const url = URL.createObjectURL(blob)
     const link = document.createElement('a'); link.href = url; link.download = filename; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
+  function downloadBackup(data: WorkspaceData, filename: string) {
+    downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), filename)
+  }
   function exportBackup() { downloadBackup({ ...workspace, settings }, 'remedynotes-backup.json') }
+  function currentSnapshot(): SavedCase {
+    return { id: activeCaseId ?? draftId, title: caseTitle.trim() || 'Untitled current case', notes: caseNotes, savedAt: new Date().toISOString(), items: selected.map((item) => ({ ...item })) }
+  }
   function downloadCase(entry?: SavedCase) {
-    const snapshot = entry ?? { id: crypto.randomUUID(), title: caseTitle.trim() || 'Untitled current case', notes: caseNotes, savedAt: new Date().toISOString(), items: selected.map((item) => ({ ...item })) }
+    const snapshot = entry ?? currentSnapshot()
     downloadBackup({ version: 2, cases: [snapshot], remedyNotes: {} }, 'remedynotes-case-backup.json')
+  }
+  async function exportDocuments(format: DocumentFormat, entries: SavedCase[]) {
+    if (!entries.length || entries.some((entry) => !entry.items.length)) { setNotice('Add symptoms or save a case before exporting.'); return }
+    try {
+      const { buildCaseDocuments, makeWordDocument, printCaseDocuments } = await import('./services/caseDocuments')
+      const documents = buildCaseDocuments(entries, symptoms, remedies, workspace.remedyNotes)
+      if (format === 'docx') {
+        downloadBlob(await makeWordDocument(documents), entries.length === 1 ? 'remedynotes-case.docx' : 'remedynotes-cases.docx')
+        setNotice('Word document downloaded. Its restore data reflects the original export, not later Word edits.')
+      } else {
+        printCaseDocuments(documents, setNotice)
+        setNotice('In the print dialog, choose Save as PDF to create a PDF file.')
+      }
+    } catch (error) { setNotice(`Could not export cases: ${error instanceof Error ? error.message : 'Unexpected error.'}`) }
   }
   async function copyReport(entry?: SavedCase) {
     const items = entry?.items ?? selected
@@ -191,15 +212,24 @@ function App() {
     try { await navigator.clipboard.writeText(text); setNotice('Case report copied.') }
     catch { setNotice('Could not copy the report. Please check clipboard permissions.') }
   }
-  async function importBackup(event: ChangeEvent<HTMLInputElement>) {
+  async function importBackup(event: ChangeEvent<HTMLInputElement>, wordOnly = false) {
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
     try {
-      const imported = parseWorkspace(JSON.parse(await file.text()), symptoms)
+      if (file.size > 20 * 1024 * 1024) throw new Error('The selected file exceeds the 20 MB import limit.')
+      const name = file.name.toLowerCase()
+      if (wordOnly && !name.endsWith('.docx')) throw new Error('Choose a Remedy Notes Word (.docx) file.')
+      let imported: WorkspaceData
+      if (name.endsWith('.docx')) {
+        const { readWordSnapshot } = await import('./services/caseDocuments')
+        imported = readWordSnapshot(new Uint8Array(await file.arrayBuffer()), symptoms)
+      } else if (name.endsWith('.json')) {
+        imported = parseWorkspace(JSON.parse(await file.text()), symptoms)
+      } else throw new Error('Choose a Remedy Notes Word document or JSON backup.')
       const merged = mergeWorkspace(workspace, imported)
-      if (persistWorkspace(merged.data)) setNotice(`Backup imported: ${merged.addedCases} cases added; ${merged.skippedCases} existing case IDs and ${merged.skippedNotes} conflicting remedy notes skipped.${imported.settings ? ' Settings restored.' : ''}`)
-    } catch (error) { setNotice(`Backup not imported: ${error instanceof Error ? error.message : 'Invalid file.'}`) }
+      if (persistWorkspace(merged.data)) setNotice(`Import complete: ${merged.addedCases} cases added; ${merged.skippedCases} existing case IDs and ${merged.skippedNotes} conflicting remedy notes skipped.${imported.settings ? ' Settings restored.' : ''}${name.endsWith('.docx') ? ' Word changes after export are not imported.' : ''}`)
+    } catch (error) { setNotice(`Import failed: ${error instanceof Error ? error.message : 'Invalid file.'}`) }
   }
 
   return <>
@@ -213,10 +243,11 @@ function App() {
       onSettingsChange={(next: WorkspaceSettings) => { if (storageInitial.ready) persistWorkspace({ ...workspace, settings: next }) }}
       onResetSettings={() => { if (persistWorkspace({ ...workspace, settings: { ...defaultSettings } })) setNotice('Settings reset to defaults.') }}
       onClearCases={() => { if (persistWorkspace({ ...workspace, cases: [] })) { setActiveCaseId(null); setBaseline([]); try { removeLegacyCases(localStorage); setStorageBytes(workspaceStorageBytes(localStorage)); setNotice('Saved cases cleared. The current case and remedy notes were retained.') } catch { setNotice('Saved cases were cleared from the workspace, but legacy case data could not be removed from browser storage.') } } }}
-      onClear={() => { if (!confirmDiscard()) return; const next = settings.preloadExample ? exampleCase.map((item) => ({ ...item })) : []; setBaseline(next); setSelected(next); setRefinements(refinementsFromCase(next)); setQuery(''); setCaseTitle(''); setCaseNotes(''); setActiveCaseId(null) }}
+      onClear={() => { if (!confirmDiscard()) return; const next = settings.preloadExample ? exampleCase.map((item) => ({ ...item })) : []; setBaseline(next); setSelected(next); setRefinements(refinementsFromCase(next)); setQuery(''); setCaseTitle(''); setCaseNotes(''); setActiveCaseId(null); setDraftId(crypto.randomUUID()) }}
       onSave={saveCase} onCopy={() => void copySummary()} ready={storageInitial.ready} cases={workspace.cases}
       onLoad={loadCase} onDuplicate={duplicateCase} onDelete={deleteCase} onCopyCase={(entry) => void copySummary(undefined, entry)}
-      onExport={exportBackup} onImport={(event) => void importBackup(event)} onAbout={openAbout} onCopyReport={(entry) => void copyReport(entry)} onDownloadCase={downloadCase}
+      onExport={exportBackup} onImport={(event, wordOnly) => void importBackup(event, wordOnly)} onAbout={openAbout} onCopyReport={(entry) => void copyReport(entry)} onDownloadCase={downloadCase}
+      onExportDocument={(format, entry) => void exportDocuments(format, [entry ?? currentSnapshot()])} onExportAllDocuments={(format) => void exportDocuments(format, workspace.cases)}
       onDetail={(remedy) => openDetail(matchForRemedy(remedy))} compared={compared} onCompareToggle={toggleCompare}
       onCompare={(ids) => { returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; setCompared(ids); setShowComparison(true) }}/>
     {notice && !detail && <div className="dashboard-notice notice" role="status">{notice}<button aria-label="Dismiss message" onClick={() => setNotice('')}>?</button></div>}
